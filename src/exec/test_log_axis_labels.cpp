@@ -21,7 +21,7 @@ bool CheckOffset(const TAxis* axis, double expected, const char* description) {
 int main() {
   gROOT->SetBatch(true);
   roothelper::Prepare();
-  // Non-default style values verify that returning to linear axes uses gStyle.
+  // Non-default values verify that Y always uses gStyle, and X resets on linear axes.
   gStyle->SetLabelOffset(0.012, "X");
   gStyle->SetLabelOffset(0.018, "Y");
   TCanvas canvas("log_axis_labels", "Log axis labels", 800, 600);
@@ -42,7 +42,7 @@ int main() {
     gPad->Update();
     roothelper::SetAxes(&graph);
     passed &= CheckOffset(graph.GetXaxis(), mode[0] ? -0.010 : 0.012, "X offset");
-    passed &= CheckOffset(graph.GetYaxis(), mode[1] ? -0.010 : 0.018, "Y offset");
+    passed &= CheckOffset(graph.GetYaxis(), 0.018, "Y offset");
     // Styling a different, linear pad must not inherit the first pad's log state.
     canvas.cd(2);
     other.Draw("ALP");

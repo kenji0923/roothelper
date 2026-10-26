@@ -36,7 +36,8 @@ class TProfile;
 
 namespace roothelper {
 
-// Keep labels outside the frame while reducing the default axis-to-label gap.
+// Tighten log-X labels. This negative offset must not be applied to log-Y:
+// ROOT positions vertical labels differently, so it can move them into the frame.
 inline constexpr double kLogAxisLabelOffset = -0.010;
 
 class IContainerWrapper;
@@ -327,10 +328,11 @@ void AdjustAxisLabelSpace(TAxis* x_axis, TAxis* y_axis);
 double GetYaxisLabelWidthNdc(IContainerWrapper* obj);
 
 /**
- * @brief Style the Y-axis using the active pad's log setting, then optimize layout.
+ * @brief Style the Y-axis with the current ROOT style offset, then optimize layout.
  *
- * Call after SetLogy(). Log axes use kLogAxisLabelOffset; linear axes use the
- * current ROOT style. Call again after changing the pad's log setting.
+ * Both linear and log axes use the Y label offset from gStyle. The negative
+ * log-X offset would move vertical labels into the frame. Call after SetLogy()
+ * and again after changing the pad's log setting to update the layout.
  */
 template <class GraphType>
 void SetYAxis(GraphType* graph_object) {
@@ -339,7 +341,7 @@ void SetYAxis(GraphType* graph_object) {
 
   axis->SetTitleSize(GraphicsSize::current.text_size);
   axis->SetLabelSize(GraphicsSize::current.text_size);
-  axis->SetLabelOffset(gPad->GetLogy() ? kLogAxisLabelOffset : gStyle->GetLabelOffset("Y"));
+  axis->SetLabelOffset(gStyle->GetLabelOffset("Y"));
   axis->SetNdivisions(505);
   axis->SetDecimals(true);
   axis->CenterTitle();

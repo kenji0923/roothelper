@@ -148,10 +148,11 @@ void SetAxes(GraphType* graph_object, Option_t* draw_option = "");
   THStack, TGraph2D) and declared `extern template`, so callers and the ROOT interpreter use
   them without instantiating. Other types are instantiated as usual.
 
-`SetXAxis` and `SetYAxis` detect log scaling on the active pad and use a
-label offset of `-0.010` for that axis to reduce the label gap.
-Linear axes use the corresponding
-`gStyle` label offset. Set the pad's log flags before styling; restyle after
+`SetXAxis` uses a label offset of `-0.010` on log-X pads to reduce the label gap;
+linear X axes use the X offset from `gStyle`. `SetYAxis` uses the Y offset from
+`gStyle` for both linear and log axes (ROOT default: `0.005`). Applying the
+negative log-X offset to Y can put the labels inside the frame. Set the pad's
+log flags before styling; restyle after
 changing them. This is not a repaint callback. See
 [usage and verification commands](../../doc/command.html).
 
