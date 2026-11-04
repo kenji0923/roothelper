@@ -7,6 +7,8 @@
 #include <cmath>
 #include <iostream>
 
+#include "test_figure_output.h"
+
 namespace {
 
 bool CheckOffset(const TAxis* axis, double expected, const char* description) {
@@ -21,7 +23,7 @@ bool CheckOffset(const TAxis* axis, double expected, const char* description) {
 int main() {
   gROOT->SetBatch(true);
   roothelper::Prepare();
-  // Non-default values verify that Y always uses gStyle, and X resets on linear axes.
+  // Non-default values verify that gStyle is retained after log corrections.
   gStyle->SetLabelOffset(0.012, "X");
   gStyle->SetLabelOffset(0.018, "Y");
   TCanvas canvas("log_axis_labels", "Log axis labels", 800, 600);
@@ -34,6 +36,9 @@ int main() {
   graph.Draw("ALP");
   // Test linear, log-x, log-log, log-y, then the transition back to linear.
   const int modes[][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}, {0, 0}};
+  const char* case_names[] = {"axis_scale_linear", "axis_scale_log_x", "axis_scale_log_xy",
+                              "axis_scale_log_y", "axis_scale_restored_linear"};
+  int case_index = 0;
   bool passed = true;
   for (const auto& mode : modes) {
     canvas.cd(1);
@@ -42,7 +47,17 @@ int main() {
     gPad->Update();
     roothelper::SetAxes(&graph);
     passed &= CheckOffset(graph.GetXaxis(), mode[0] ? -0.010 : 0.012, "X offset");
-    passed &= CheckOffset(graph.GetYaxis(), 0.018, "Y offset");
+    const double y_offset = graph.GetYaxis()->GetLabelOffset();
+    if (mode[1]) {
+      // The log painter adds spacing itself. Its correction must bring the
+      // labels closer without modifying the global style or other pads.
+      if (!(y_offset < 0.018 && y_offset > 0.0)) {
+        std::cerr << "Log Y gap correction missing or excessive: " << y_offset << '\n';
+        passed = false;
+      }
+    } else {
+      passed &= CheckOffset(graph.GetYaxis(), 0.018, "Y offset");
+    }
     // Styling a different, linear pad must not inherit the first pad's log state.
     canvas.cd(2);
     other.Draw("ALP");
@@ -50,6 +65,7 @@ int main() {
     roothelper::SetYAxis(&other);
     passed &= CheckOffset(other.GetXaxis(), 0.012, "Other pad X offset");
     passed &= CheckOffset(other.GetYaxis(), 0.018, "Other pad Y offset");
+    roothelper::test::WriteTestFigure(&canvas, case_names[case_index++]);
   }
   if (!passed) return 1;
   std::cout << "Log-axis offsets, linear reset, and pad isolation passed.\n";

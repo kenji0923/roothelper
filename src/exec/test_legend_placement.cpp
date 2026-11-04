@@ -1,5 +1,5 @@
 // Checks automatic legend placement: corner choice, content fit, "SAME" objects and
-// text reduction. Writes PNG files to the working directory for visual checks.
+// text reduction. Writes named PDF/PNG cases for visual checks.
 
 #include <TCanvas.h>
 #include <TF1.h>
@@ -12,6 +12,8 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+
+#include "test_figure_output.h"
 
 namespace {
 
@@ -83,7 +85,7 @@ void TestRisingCurve() {
   Check(std::abs(leg->GetTextSize() - roothelper::GraphicsSize::current.text_size) < 1e-9,
         "rising: text size changed although content fits");
   Check(leg->GetX2NDC() - leg->GetX1NDC() < 0.5, "rising: legend was not shrunk to content");
-  c->Print("legend_rising.png");
+  roothelper::test::WriteTestFigure(c, "legend_corner_selection");
 }
 
 void TestSameObjects() {
@@ -102,7 +104,7 @@ void TestSameObjects() {
                             std::abs(leg->GetY2NDC() - (1.0 - gPad->GetTopMargin())) < 0.05;
   Check(at_top_right, "same: legend is not at top right");
   Check(!OverlapsGraph(leg, g), "same: legend overlaps the SAME graph");
-  c->Print("legend_same.png");
+  roothelper::test::WriteTestFigure(c, "legend_same_objects");
 }
 
 void TestShrinkText() {
@@ -116,7 +118,7 @@ void TestShrinkText() {
   Check(leg->GetTextSize() < roothelper::GraphicsSize::current.text_size,
         "shrink: text was not reduced");
   Check(!OverlapsGraph(leg, g), "shrink: legend overlaps graph");
-  c->Print("legend_shrink.png");
+  roothelper::test::WriteTestFigure(c, "legend_shrink_text");
 }
 
 void TestFixedCorner() {
@@ -131,7 +133,7 @@ void TestFixedCorner() {
   Check(leg->GetX1NDC() < gPad->GetLeftMargin() + 0.05, "corner: legend not at left");
   Check(leg->GetY2NDC() > 1.0 - gPad->GetTopMargin() - 0.05, "corner: legend not at top");
   Check(leg->GetNRows() == 2, "corner: function drawn with SAME is not in legend");
-  c->Print("legend_corner.png");
+  roothelper::test::WriteTestFigure(c, "legend_fixed_corner");
 }
 
 void TestShiftFromCorner() {
@@ -169,7 +171,7 @@ void TestShiftFromCorner() {
   Check(!no_shift.IsShifted() && no_shift.text_scale < 1.0,
         "shift: without moving the text was not reduced");
   roothelper::PlaceLegend(leg);  // Restore the moved placement for the picture.
-  c->Print("legend_shift.png");
+  roothelper::test::WriteTestFigure(c, "legend_shift_from_corner");
 }
 
 }  // namespace

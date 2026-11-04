@@ -1,14 +1,39 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<title>roothelper: log-axis label offsets</title>
+<title>roothelper: graphics usage and verification</title>
 <body>
-<h1>Log-axis label offsets</h1>
+<h1>Graphics usage and verification</h1>
+<section>
+<h2>Single-pad two-column figures</h2>
+<pre><code>roothelper::Prepare();
+auto* canvas = roothelper::CreateTwoColumnCanvas("response", "Response");
+graph-&gt;Draw("AL");
+roothelper::SetAxes(graph);
+roothelper::PutLegend();
+canvas-&gt;Print("response.pdf");
+</code></pre>
+<p>The canvas is 1400×500 with one pad. Relative to a 700×500 single-column
+figure, horizontal margin fractions and Y/Z-title spacing are halved; text
+sizes and vertical margins are unchanged. Labels and exponents can enlarge
+margins as needed. Insert the figure at twice the normal width to preserve
+the printed text size. This does not change other pads or the global preset.</p>
+<p><code>SetAxes</code> uses the active pad's aspect ratio, so an explicit
+1400×500 <code>CreateCanvas</code> works too. Reapply it after resizing.
+The left margin is recomputed from label/title space, without a fixed preset minimum;
+set any manual overrides after styling. Two ordinary pads in a 1400×500 canvas
+retain ordinary spacing.</p>
+<p>Verification: <code>TestTwoColumnCanvas</code> compares physical
+margins, text and title spacing for 8/10/11 pt presets, repeated styling,
+resizing, pad isolation and color palettes. It is included in the
+<code>check-graphics</code> suite below.</p>
+</section>
+<h2>Log-axis label offsets</h2>
 <p><code>SetXAxis</code> uses <code>-0.010</code> on log-X pads and the X
 label offset from <code>gStyle</code> on linear pads. <code>SetYAxis</code>
-uses the Y label offset from <code>gStyle</code> for both linear and log axes
-(ROOT default: <code>0.005</code>).
-This also applies through <code>SetAxes</code>. Z-axis behavior is unchanged.</p>
+uses the Y label offset from <code>gStyle</code> (ROOT default: <code>0.005</code>),
+with horizontal scaling on wide pads and a correction for ROOT's extra log-Y gap.
+This also applies through <code>SetAxes</code>.</p>
 <p>Make the graph's pad current, enable log scaling, then style the axes:</p>
 <pre><code>canvas-&gt;cd();
 graph-&gt;Draw("ALP");
@@ -18,24 +43,68 @@ roothelper::SetAxes(graph);
 <p>Detection happens when styling, not on every repaint. After a later
 <code>SetLogx</code> or <code>SetLogy</code> call, call the corresponding styling
 function again. To override an offset, call <code>SetLabelOffset</code> after
-styling. The negative log-X offset must not be reused for Y: ROOT positions
-vertical labels differently, and that offset can move them into the frame.
+styling. The log-Y correction is computed in horizontal units separately from
+the log-X setting, so the numbers remain outside and close to the frame.
 Check the rendering when changing font or layout.</p>
 <h2>Build and verification</h2>
-<p>Run from the repository root with ROOT and CMake available. This builds the
-C++17 library and checks log-X, log-Y, log-log, return to linear axes with
-custom ROOT style defaults, and isolation between pads.</p>
-<pre><code>cmake -S src -B /tmp/roothelper-log-offset-build
-cmake --build /tmp/roothelper-log-offset-build -j2
-/tmp/roothelper-log-offset-build/exec/TestLogAxisLabels
+<p>Run from the repository root with ROOT and CMake available. Configure once;
+then the second command builds and runs the six native tests: graphics, data saving,
+log-axis labels, legend placement, axis-label spacing and two-column canvases.
+It then compares the generated PDFs against reviewed reference images.
+Python 3 with Pillow and Poppler (<code>pdftoppm</code>) are required for that comparison.</p>
+<pre><code>cmake -S src -B build -DBUILD_TESTING=ON
+cmake --build build --target check-graphics -j2
 </code></pre>
-<p>The existing graphics and data-saving smoke checks produce files in a
-temporary working directory:</p>
-<pre><code>roothelper_test_dir=$(mktemp -d /tmp/roothelper-smoke-XXXXXX)
-cd "$roothelper_test_dir"
-/tmp/roothelper-log-offset-build/exec/TestGraphics
-/tmp/roothelper-log-offset-build/exec/TestDataSaver
+<p>All PDF, PNG and ROOT output is under <code>build/graphics-tests/</code>,
+independent of the caller's working directory. Every visual case has a PDF
+directly in that folder and a matching PNG in <code>png/</code>. Names describe
+the test, for example <code>legend_shift_from_corner.pdf</code>,
+<code>axis_labels_corner_clearance.pdf</code> and
+<code>two_column_8pt_1400x500.pdf</code>. ROOT data is kept in <code>data/</code>.
+Only this generated folder is cleared before each run.
+All tests run without opening ROOT windows. Failures produce a nonzero exit
+status and print the failing test's output; missing or empty PDF/PNG exports
+also fail the test. The full log is
+<code>build/Testing/Temporary/LastTest.log</code>.</p>
+<p>To rerun without rebuilding:</p>
+<pre><code>ctest --test-dir build -L graphics --output-on-failure
 </code></pre>
+<p>A filtered CTest run also clears the output folder, so it contains only
+that selection's newly generated figures. A different build directory gets
+its own <code>graphics-tests/</code>. Set <code>BUILD_TESTING=OFF</code> to
+omit test executables and the check target. Running an executable directly
+still writes to its current directory; use the suite command for fixed output.</p>
+<h3>Image regression</h3>
+<p><strong>Accepted layout reference (2026-11-04):</strong>
+<code>two_column_log_axes.pdf</code> is the user-approved reference for log-axis
+spacing. Its 1400 &times; 500 canvas places the Y frame and labels about 6.5 px
+farther right while keeping the title fixed; only the two corner numbers move
+4 px down/left. Base and exponent are checked separately for overlap.
+The exact reference-image hash and acceptance record are kept in
+<code>src/exec/reference/graphics/accepted-layout.json</code>.</p>
+<p>Each PDF's crop box is rendered at 96 dpi and compared with the corresponding
+PNG in <code>src/exec/reference/graphics/</code>. New/missing figures and changed
+image dimensions fail. Small rendering noise is allowed: at most 0.1% of pixels
+may differ by more than 24/255 in any RGB channel, and the mean absolute error
+must not exceed 0.25/255. This checks the rendered titles, labels, curves,
+legends and palettes in addition to the C++ geometry assertions.</p>
+<p><code>build/graphics-regression/result.json</code> records every comparison.
+On failure, <code>differences/</code> contains reference/current pairs and
+difference images; <code>rendered/</code> contains the current PDF renders.
+The ordinary test command never changes the reference images.</p>
+<p>After an intentional change, visually review the new PDFs and differences,
+then explicitly update the references and rerun:</p>
+<pre><code>python3 src/exec/compare_graphics.py \
+  --figures build/graphics-tests \
+  --references src/exec/reference/graphics \
+  --output build/graphics-regression \
+  --root-version "$(root-config --version)" --update-references
+cmake --build build --target check-graphics -j2
+</code></pre>
+<p>The manifest records ROOT, Poppler and Pillow versions. Font/renderer changes
+can legitimately alter the output, but require review rather than automatically
+accepting a new baseline. Selecting <code>TestGraphicsRegression</code> alone
+through CTest also regenerates all figures via its test fixtures.</p>
 <section>
 <h2>11 pt preset</h2>
 <p>Set <code>GraphicsSize::current = kGraphicsSize11pt</code> before
@@ -101,6 +170,16 @@ built against a scratch install prefix.</p>
 </section>
 <section>
 <h2>Legend placement and axis label space</h2>
+<p>At the lower-left corner, only the first X number moves down and the lowest Y number
+moves left, by the same minimum pixel distance needed to separate them. All other
+numbers, titles, and the bottom margin stay in place. Log powers use separate
+base/exponent boxes to avoid unnecessary shifts. Log Y reserves a quarter text
+height more space beside its title by moving the frame and labels right, keeping
+the title fixed. Log Y compensates for ROOT's extra width-dependent gap.
+Explicit label alignments are preserved.</p>
+<p>The color-bar title has slightly more room after its tick labels, and its right
+margin omits the extra outer buffer. Both ordinary and two-column figures use the
+same pixel spacing.</p>
 <p>Build, then run the checks in a scratch directory; each writes PNG files for visual
 inspection (run from the repository root):</p>
 <pre><code>cmake -S src -B build &amp;&amp; cmake --build build -j

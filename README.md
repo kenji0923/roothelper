@@ -9,6 +9,7 @@
 1. **Adaptive Graphics Layouts (`Graphics`)**
    * **Constant-Gap Y-Axis Title Position**: Solves the label width dynamically to compute axis title offsets, ensuring vertical titles never overlap tick labels or clip off-page.
    * **Dynamic Z-Axis Margin**: Automatically adjusts the right pad margin for 2D histograms to fit the color palette, tick marks, and scientific notation exponents safely.
+   * **Two-column Figures**: `CreateTwoColumnCanvas(name, title)` makes a 1400×500 single pad; `SetAxes` adapts horizontal margins and title/palette spacing without shrinking the text.
    * **Predefined Presets**: Standardized aspect ratio layouts for paper publication sizes (e.g., `8pt` and `10pt` font sizing templates).
 
 2. **Recursive Data Serialization (`DataSaver`)**
@@ -90,6 +91,66 @@ With the shell setup (or `-DCMAKE_PREFIX_PATH=<prefix>`):
 find_package(roothelper REQUIRED)
 target_link_libraries(YourExecutable PRIVATE roothelper::RootHelper)
 ```
+
+### Graphics tests
+
+Configure once with ROOT, Python 3 + Pillow and Poppler (`pdftoppm`) available, then build
+and run the six graphics/data-saving tests plus PDF image regression:
+
+```bash
+cmake -S src -B build -DBUILD_TESTING=ON
+cmake --build build --target check-graphics -j2
+```
+
+Every run writes its figures under **`build/graphics-tests/`**, regardless of the directory
+from which the command is launched. PDFs are listed directly in that folder, with names
+describing the case; every PDF has a matching PNG in `png/`. ROOT data stays in `data/`.
+
+```text
+graphics-tests/
+  axis_labels_corner_clearance.pdf
+  axis_scale_log_xy.pdf
+  data_saver_recursive_objects.pdf
+  layout_four_pads_8pt.pdf
+  legend_shift_from_corner.pdf
+  two_column_8pt_1400x500.pdf
+  ...
+  png/
+  data/
+```
+
+The suite clears only this generated folder before running, so old figures do not survive
+a failed or partial run. Tests run in batch mode, without opening ROOT windows. Missing
+or empty PDF/PNG exports fail the test too. A failing test makes the command fail and
+prints its output; the full log is `build/Testing/Temporary/LastTest.log`.
+
+`ctest --test-dir build -L graphics --output-on-failure` reruns the built tests without
+building. A filtered CTest run also clears the output folder and leaves only the selected
+tests' figures. A different build directory has its own `graphics-tests/` folder.
+Tests can be omitted with `-DBUILD_TESTING=OFF`.
+
+The image regression renders each PDF's crop box at 96 dpi and compares it against the
+reviewed PNGs in `src/exec/reference/graphics/`. Missing/extra figures and size changes fail.
+Small rasterization noise is tolerated: at most 0.1% of pixels may differ by more than
+24/255 in any color channel, and the mean absolute error must stay at or below 0.25/255.
+The report and failed comparisons (reference on the left, current on the right) are in
+`build/graphics-regression/`. The ordinary test command **never updates references**.
+
+After an intentional layout change, inspect the new PDFs and difference images before
+explicitly accepting them:
+
+```bash
+python3 src/exec/compare_graphics.py \
+  --figures build/graphics-tests \
+  --references src/exec/reference/graphics \
+  --output build/graphics-regression \
+  --root-version "$(root-config --version)" --update-references
+cmake --build build --target check-graphics -j2
+```
+
+Reference metadata records ROOT, Poppler and Pillow versions. Renderer/font changes can
+cause differences and must be reviewed rather than silently skipped. The normal test
+command fails if a required renderer/dependency or reference is missing.
 
 ### ROOT Macros
 Library mode (recommended): with `ROOT_INCLUDE_PATH` from the shell setup, the installed header loads the compiled libraries itself.

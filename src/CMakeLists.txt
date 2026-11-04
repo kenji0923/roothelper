@@ -3,6 +3,8 @@ cmake_minimum_required(VERSION 3.23 FATAL_ERROR)
 
 project(roothelper)
 
+include(CTest)
+
 
 set(CMAKE_CXX_STANDARD 17)
 
@@ -50,7 +52,9 @@ else()
     find_package(ROOT REQUIRED COMPONENTS Core Hist Gpad)
     add_subdirectory(document)
     add_subdirectory(core)
-    add_subdirectory(exec)
+    if(BUILD_TESTING)
+        add_subdirectory(exec)
+    endif()
 
     include(CMakePackageConfigHelpers)
 

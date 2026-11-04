@@ -3,6 +3,7 @@
 #endif
 
 #include <TBox.h>
+#include <TAxisModLab.h>
 #include <TCanvas.h>
 #include <TF1.h>
 #include <TFrame.h>
@@ -123,6 +124,21 @@ TCanvas* CreateCanvas(const std::string& name, const std::string& title, unsigne
   return c;
 }
 
+TCanvas* CreateTwoColumnCanvas(const std::string& name, const std::string& title) {
+  return CreateCanvas(name, title, 1, 1, 1400, 500);
+}
+
+double GetHorizontalMarginScale() {
+  if (gPad == nullptr) return 1.0;
+  const double width = gPad->GetWw() * gPad->GetAbsWNDC();
+  const double height = gPad->GetWh() * gPad->GetAbsHNDC();
+  const auto& size = GraphicsSize::current;
+  if (width <= 0.0 || height <= 0.0 || size.pad_pixel_w == 0 || size.pad_pixel_h == 0) {
+    return 1.0;
+  }
+  return std::min(1.0, height * size.pad_pixel_w / (width * size.pad_pixel_h));
+}
+
 TCanvas* CreateCanvasWithDefaultPadMatrix(const std::string& name, const std::string& title,
                                           unsigned int n_pad, unsigned int each_size_x,
                                           unsigned int each_size_y) {
@@ -166,7 +182,8 @@ double IncreaseTopMargin(double scale) {
 
 double IncreaseRightMargin(double scale) {
   const double current = gPad->GetRightMargin();
-  const double next = std::max(0.0, current + scale * GraphicsSize::current.margin_step_horizontal);
+  const double next = std::max(0.0, current + scale * GraphicsSize::current.margin_step_horizontal *
+                                             GetHorizontalMarginScale());
   gPad->SetRightMargin(next);
   return next;
 }
@@ -930,7 +947,7 @@ std::vector<std::pair<double, std::string>> GetLinearAxisLabels(TAxis* axis, dou
 
   int decimals = 0;
   if (scaled_bin_width < 1.0) {
-    decimals = static_cast<int>(std::ceil(-std::log10(scaled_bin_width) + 1e-9));
+    decimals = static_cast<int>(std::ceil(-std::log10(scaled_bin_width) - 1e-9));
   }
 
   for (int i = 0; i <= n_bins; ++i) {
@@ -975,7 +992,7 @@ double GetMaxLabelWidthNdc(TAxis* axis, bool is_y_axis, bool use_pad_limits,
         max_w = w;
       }
     }
-    return static_cast<double>(max_w) / (gPad->GetWw() * gPad->GetWNDC());
+    return static_cast<double>(max_w) / PadWidthPixel();
   }
 
   double x_min = (val_min_override > -1e299) ? val_min_override : axis->GetXmin();
@@ -1014,7 +1031,7 @@ double GetMaxLabelWidthNdc(TAxis* axis, bool is_y_axis, bool use_pad_limits,
     }
   }
 
-  return static_cast<double>(max_w) / (gPad->GetWw() * gPad->GetWNDC());
+  return static_cast<double>(max_w) / PadWidthPixel();
 }
 
 void OptimizeYAxisLayout(TAxis* y_axis, double extra_label_shift) {
@@ -1023,18 +1040,28 @@ void OptimizeYAxisLayout(TAxis* y_axis, double extra_label_shift) {
   }
 
   const double label_width = GetMaxLabelWidthNdc(y_axis);
-  const double tick_length = y_axis->GetTickLength();
+  // Label widths are already in pad NDC. Scale the reference-width layout
+  // tokens, including ROOT's width-relative Y title offset, only once.
+  const double horizontal_scale = GetHorizontalMarginScale();
+  const double tick_length = y_axis->GetTickLength() * horizontal_scale;
   const double title_size = y_axis->GetTitleSize();
-  const double gap = 0.010;
+  const double gap = 0.010 * horizontal_scale;
   const double distance_from_axis = tick_length + label_width + gap + extra_label_shift;
-  double title_offset = (distance_from_axis / title_size) * 0.60 + 0.20;
-  if (title_offset < 0.3) {
-    title_offset = 0.3;
+  double title_offset = (distance_from_axis / title_size) * 0.60 + 0.20 * horizontal_scale;
+  if (title_offset < 0.3 * horizontal_scale) {
+    title_offset = 0.3 * horizontal_scale;
   }
+  // Superscripts on log Y need a little more breathing room beside the title.
+  // Translate the frame and labels right; compensate the title offset to keep
+  // the title at the same canvas position. Scale in pixels, not canvas width.
+  const double log_gap_px = gPad->GetLogy() ? 0.25 * TextHeightPixel(title_size) : 0.0;
+  const double log_gap = log_gap_px / PadWidthPixel();
+  if (title_size > 0.0) title_offset += log_gap / (1.6 * title_size);
   y_axis->SetTitleOffset(title_offset);
 
-  const double left_edge_buffer = 0.0;
-  const double required_margin = distance_from_axis + title_size + left_edge_buffer;
+  const double left_edge_buffer = log_gap;
+  const double required_margin =
+      distance_from_axis + title_size * horizontal_scale + left_edge_buffer;
   if (gPad->GetLeftMargin() < required_margin) {
     gPad->SetLeftMargin(required_margin);
   }
@@ -1096,6 +1123,60 @@ double LabelWidthPixel(TAxis* axis, const std::string& text) {
   UInt_t w = 0, h = 0;
   latex.GetBoundingBox(w, h);
   return w;
+}
+
+struct LabelBox {
+  double left, right, bottom, top;  // Pixels, Y positive upward.
+};
+
+// Read TLatex's actual ascent/descent instead of treating a power as a solid
+// rectangular label. This helper is never drawn or stored in a ROOT file.
+class LabelGeometry : public TLatex {
+ public:
+  struct Extent {
+    double width, over, under;
+  };
+
+  Extent Measure(TAxis* axis, const std::string& value, double scale = 1.0) {
+    SetTextFont(axis->GetLabelFont());
+    TString text = value;
+    text.ReplaceAll("-", "#minus");
+    const auto size = FirstParse(0, axis->GetLabelSize() * scale, text.Data());
+    fTabSize.clear();
+    return {size.Width(), size.Over(), size.Under()};
+  }
+
+  std::vector<LabelBox> Parts(TAxis* axis, const TickLabel& label,
+                              double left, double baseline) {
+    const auto power = label.text.find("^{");
+    if (!label.has_superscript || power == std::string::npos) {
+      const auto size = Measure(axis, label.text);
+      return {{left, left + size.width, baseline - size.under, baseline + size.over}};
+    }
+    const auto body = Measure(axis, label.text.substr(0, power));
+    const auto exponent = Measure(
+        axis, label.text.substr(power + 2, label.text.size() - power - 3),
+        1.0 / fFactorSize);
+    const double raised = baseline + body.over * fFactorPos + exponent.under;
+    return {{left, left + body.width, baseline - body.under, baseline + body.over},
+            {left + body.width, left + body.width + exponent.width,
+             raised - exponent.under, raised + exponent.over}};
+  }
+};
+
+// Equal X-down/Y-left movement. Each pair of pieces needs clearance in only
+// one direction; taking the maximum covers all pieces without moving through
+// any of them. In particular, the empty region under an exponent is not ink.
+double RequiredCornerShift(const std::vector<LabelBox>& x_parts,
+                           const std::vector<LabelBox>& y_parts, double clearance) {
+  double shift = 0.0;
+  for (const auto& x : x_parts) {
+    for (const auto& y : y_parts) {
+      shift = std::max(shift, std::min(y.right - x.left + clearance,
+                                       x.top - y.bottom + clearance));
+    }
+  }
+  return std::ceil(shift);
 }
 
 // Exponent n of the "x10^{n}" factor that TGaxis draws for a linear axis, or 0 if none.
@@ -1190,8 +1271,107 @@ constexpr double kExponentGap = 0.1;
 constexpr double kMinLabelSpacing = 0.5;
 // Fewest primary divisions that crowded labels are reduced to.
 constexpr int kMinPrimaryDivisions = 2;
-// Distance per unit title offset, in title sizes along the axis direction.
-constexpr double kTitleOffsetUnit = 1.6;
+
+// Remove the automatic horizontal alignment from figures saved by the previous
+// formatter, without clearing user-defined text, color, or alignment.
+constexpr UInt_t kAutomaticCornerAlignment = BIT(20);
+
+void ClearLegacyCornerAlignment(TAxis* axis) {
+  if (axis->GetModifiedLabels() == nullptr) return;
+  for (auto* object : *axis->GetModifiedLabels()) {
+    auto* label = static_cast<TAxisModLab*>(object);
+    if (!label->TestBit(kAutomaticCornerAlignment)) continue;
+    if (label->GetAlign() == 11) label->SetTextAlign(-1);
+    label->ResetBit(kAutomaticCornerAlignment);
+  }
+}
+
+// Native modified labels survive ROOT serialization. Only automatically generated
+// text is wrapped; user text and nonstandard label geometry are left untouched.
+constexpr UInt_t kCornerLower = BIT(21);
+constexpr UInt_t kCornerLeft = BIT(22);
+
+void ClearCornerShift(TAxis* axis) {
+  if (axis->GetModifiedLabels() == nullptr) return;
+  for (auto* object : *axis->GetModifiedLabels()) {
+    auto* label = static_cast<TAxisModLab*>(object);
+    const TString& text = label->GetText();
+    if ((label->TestBit(kCornerLower) && text.BeginsWith("#lower[")) ||
+        (label->TestBit(kCornerLeft) && text.EndsWith("]{#scale[0.2]{ }}"))) {
+      label->SetText("");
+    }
+    label->ResetBit(kCornerLower | kCornerLeft);
+  }
+}
+
+TAxisModLab* FirstLabelModification(TAxis* axis) {
+  if (axis->GetModifiedLabels() != nullptr) {
+    for (auto* object : *axis->GetModifiedLabels()) {
+      auto* label = static_cast<TAxisModLab*>(object);
+      if (label->GetLabNum() == 1) return label;
+    }
+  }
+  return nullptr;
+}
+
+bool CanShiftCornerLabel(TAxis* axis, int alignment) {
+  if (axis->GetLabels() != nullptr || axis->GetTimeDisplay() ||
+      axis->GetMoreLogLabels() || axis->GetLabelFont() % 10 != 2) return false;
+  if (axis->GetModifiedLabels() == nullptr) return true;
+  for (auto* object : *axis->GetModifiedLabels()) {
+    auto* label = static_cast<TAxisModLab*>(object);
+    // Value-based overrides can refer to the same tick as label 1.
+    if (label->GetLabNum() == 0) return false;
+    if (label->GetLabNum() != 1) continue;
+    if (!label->GetText().IsNull() || label->GetAngle() > 0 || label->GetSize() >= 0 ||
+        label->GetFont() >= 0 ||
+        (label->GetAlign() >= 0 && label->GetAlign() != alignment)) return false;
+  }
+  return true;
+}
+
+std::string NumericLabelText(TAxis* axis, const std::string& text) {
+  if (axis->GetDecimals() || !gStyle->GetStripDecimals()) return text;
+  std::string result = text;
+  if (result.find('.') != std::string::npos && result.find('#') == std::string::npos) {
+    while (result.back() == '0') result.pop_back();
+    if (result.back() == '.') result.pop_back();
+  }
+  return result;
+}
+
+void ShiftCornerLabels(TAxis* x_axis, TAxis* y_axis, const TickLabel& x_label,
+                       const TickLabel& y_label, double shift) {
+  if (!CanShiftCornerLabel(x_axis, 21) || !CanShiftCornerLabel(y_axis, 32)) return;
+  const std::string x_text = NumericLabelText(x_axis, x_label.text);
+  const std::string y_text = NumericLabelText(y_axis, y_label.text);
+  TLatex text;
+  text.SetTextFont(x_axis->GetLabelFont());
+  text.SetTextSize(x_axis->GetLabelSize());
+  TString drawn = x_text;
+  drawn.ReplaceAll("-", "#minus");  // TGaxis uses a typographic minus.
+  text.SetTitle(drawn);
+  UInt_t width = 0, height = 0;
+  text.GetBoundingBox(width, height);
+  if (height == 0) return;
+  const double lower = shift / height;
+
+  // A trailing blank moves a right-aligned Y label left without changing its
+  // vertical position. Use a small space so even a one-pixel shift is possible.
+  // Keep the kern nonnegative: TGaxis replaces every '-' in label text.
+  text.SetTextFont(y_axis->GetLabelFont());
+  text.SetTextSize(y_axis->GetLabelSize());
+  text.SetTitle("#scale[0.2]{ }");
+  text.GetBoundingBox(width, height);
+  if (width == 0 || shift < width) return;
+  const double kern = shift / width - 1.0;
+  x_axis->ChangeLabel(1, -1, -1, -1, -1, -1,
+                     Form("#lower[%.9f]{%s}", lower, x_text.c_str()));
+  y_axis->ChangeLabel(1, -1, -1, -1, -1, -1,
+                     Form("%s#kern[%.9f]{#scale[0.2]{ }}", y_text.c_str(), kern));
+  FirstLabelModification(x_axis)->SetBit(kCornerLower);
+  FirstLabelModification(y_axis)->SetBit(kCornerLeft);
+}
 
 // Smallest space in pixels between neighbouring tick labels of an axis: along X between the
 // label boxes, along Y between the digit heights.
@@ -1233,8 +1413,20 @@ void ReduceCrowdedDivisions(TAxis* axis, bool is_y_axis, double axis_length_px, 
 
 }  // namespace
 
+double GetYAxisLabelOffset(TAxis* axis) {
+  const double offset = gStyle->GetLabelOffset("Y") * GetHorizontalMarginScale();
+  if (axis == nullptr || gPad == nullptr || gPad->GetLogy() == 0) return offset;
+  // ROOT adds a width-relative displacement on log Y, even though the glyph
+  // height is based on the shorter pad dimension. Match the linear-axis gap.
+  return offset + kYLabelRightGapLinear * TextHeightPixel(axis->GetLabelSize()) / PadWidthPixel() -
+         kYLabelRightGapLog * axis->GetLabelSize() - kYLabelRightGapLogPixel / PadWidthPixel();
+}
+
 void AdjustAxisLabelSpace(TAxis* x_axis, TAxis* y_axis) {
   if (x_axis == nullptr || y_axis == nullptr || gPad == nullptr) return;
+  ClearLegacyCornerAlignment(x_axis);
+  ClearCornerShift(x_axis);
+  ClearCornerShift(y_axis);
   // Axis ranges are needed to locate the labels.
   gPad->Update();
 
@@ -1285,15 +1477,29 @@ void AdjustAxisLabelSpace(TAxis* x_axis, TAxis* y_axis) {
     const double overlap_v = x_top - y_bottom + clearance;
     const double overlap_h = y_right - x_left + clearance;
     if (overlap_v > 0.0 && overlap_h > 0.0) {
-      // Moving X labels down and Y labels left by the same distance separates them once the
-      // distance reaches the smaller overlap.
-      const double shift = std::min(overlap_v, overlap_h);
-      x_axis->SetLabelOffset(x_axis->GetLabelOffset() + shift / h_px);
-      x_axis->SetTitleOffset(x_axis->GetTitleOffset() +
-                             shift / (kTitleOffsetUnit * x_axis->GetTitleSize() * h_px));
-      gPad->SetBottomMargin(gPad->GetBottomMargin() + shift / h_px);
-      y_axis->SetLabelOffset(y_axis->GetLabelOffset() + shift / w_px);
-      OptimizeYAxisLayout(y_axis, shift / w_px);
+      // Equal outward displacements separate the boxes as soon as either the
+      // horizontal or vertical overlap is cleared. Round up to a device pixel;
+      // leave all other labels, both titles, and the bottom margin unchanged.
+      double shift = std::ceil(std::min(overlap_v, overlap_h));
+      if (gPad->GetLogx() || gPad->GetLogy()) {
+        LabelGeometry geometry;
+        const auto x_size = geometry.Measure(x_axis, x_first.text);
+        const auto y_size = geometry.Measure(y_axis, y_first.text);
+        // TGaxis anchors log X on a baseline and Y at vertical text center.
+        const double x_baseline = gPad->GetLogx()
+            ? frame_bottom - (kXLabelBaselineLog * x_axis->GetLabelSize() +
+                              x_axis->GetLabelOffset()) * h_px
+            : x_top - x_size.over;
+        const double y_baseline = frame_bottom + y_first.position * frame_h -
+                                  0.5 * (y_size.over - y_size.under) - 1.0;
+        const auto x_parts = geometry.Parts(
+            x_axis, x_first, frame_left + x_first.position * frame_w - x_size.width / 2,
+            x_baseline);
+        const auto y_parts = geometry.Parts(
+            y_axis, y_first, y_right - y_size.width, y_baseline);
+        shift = RequiredCornerShift(x_parts, y_parts, clearance);
+      }
+      if (shift > 0.0) ShiftCornerLabels(x_axis, y_axis, x_first, y_first, shift);
     }
   }
 

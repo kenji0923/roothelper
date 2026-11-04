@@ -36,8 +36,7 @@ class TProfile;
 
 namespace roothelper {
 
-// Tighten log-X labels. This negative offset must not be applied to log-Y:
-// ROOT positions vertical labels differently, so it can move them into the frame.
+// Tighten log-X labels. Log-Y needs a separate, width-aware correction.
 inline constexpr double kLogAxisLabelOffset = -0.010;
 
 class IContainerWrapper;
@@ -58,7 +57,7 @@ struct GraphicsSize {
   double top_margin;
   double right_margin;
   double bottom_margin;
-  double left_margin;
+  double left_margin;  // Legacy preset value; SetYAxis derives its margin from the labels/title.
   double top_margin_with_exponent;
   double right_margin_with_exponent;
   double right_margin_with_palette;
@@ -111,6 +110,23 @@ TCanvas* CreateCanvas(const std::string& name, const std::string& title, unsigne
                       unsigned int each_size_y = GraphicsSize::current.pad_pixel_h);
 
 /**
+ * @brief Create a 1400 x 500 canvas with one pad for a figure spanning two columns.
+ *
+ * SetAxes adapts horizontal layout to the active pad; this does not change
+ * GraphicsSize::current or the layout of other canvases.
+ */
+TCanvas* CreateTwoColumnCanvas(const std::string& name, const std::string& title);
+
+/**
+ * @brief Horizontal layout scale for a pad wider than the GraphicsSize reference aspect.
+ *
+ * Returns 0.5 for a 1400 x 500 pad with the standard 700 x 500 reference, and 1
+ * for reference-aspect or narrower pads. Uniform resizing preserves the scale.
+ * Text sizes and vertical margins are unchanged.
+ */
+double GetHorizontalMarginScale();
+
+/**
  * @brief Create a TCanvas with an automatically determined pad grid.
  */
 TCanvas* CreateCanvasWithDefaultPadMatrix(
@@ -139,12 +155,14 @@ double IncreaseRightMargin(double scale = 1.0);
 template <class GraphType>
 double IncreaseLeftMargin(GraphType* graph_object, double scale = 1.0) {
   const double current = gPad->GetLeftMargin();
-  const double next = std::max(0.0, current + scale * GraphicsSize::current.margin_step_horizontal);
+  const double next = std::max(0.0, current + scale * GraphicsSize::current.margin_step_horizontal *
+                                             GetHorizontalMarginScale());
 
   gPad->SetLeftMargin(next);
   graph_object->GetYaxis()->SetTitleOffset(graph_object->GetYaxis()->GetTitleOffset() +
                                            scale *
-                                               GraphicsSize::current.title_offset_step_horizontal);
+                                               GraphicsSize::current.title_offset_step_horizontal *
+                                               GetHorizontalMarginScale());
 
   return next;
 }
@@ -284,9 +302,10 @@ void SetXAxis(GraphType* graph_object, Option_t* draw_option = "") {
   }
 
   if (has_z) {
-    gPad->SetRightMargin(GraphicsSize::current.right_margin_with_palette);
+    gPad->SetRightMargin(GraphicsSize::current.right_margin_with_palette *
+                         GetHorizontalMarginScale());
   } else {
-    gPad->SetRightMargin(GraphicsSize::current.right_margin);
+    gPad->SetRightMargin(GraphicsSize::current.right_margin * GetHorizontalMarginScale());
   }
   gPad->SetBottomMargin(GraphicsSize::current.bottom_margin);
 
@@ -310,6 +329,9 @@ double GetMaxLabelWidthNdc(TAxis* axis, bool is_y_axis = true, bool use_pad_limi
 
 /**
  * @brief Dynamically optimize the left margin and Y-axis title offset for Y labels.
+ *
+ * Log Y reserves an extra quarter text height between its labels and title by
+ * moving the frame/labels right while keeping the title position unchanged.
  */
 void OptimizeYAxisLayout(TAxis* y_axis, double extra_label_shift = 0.0);
 
@@ -320,32 +342,43 @@ void OptimizeYAxisLayout(TAxis* y_axis, double extra_label_shift = 0.0);
  * closer than half a text height to each other (secondary divisions are kept; set
  * SetNdivisions afterwards to override). Widens the right margin when the last X label would
  * be clipped at the pad edge. When the
- * first X label and the lowest Y label overlap at the bottom-left corner, moves the X labels
- * down and the Y labels left by the same distance, with titles and margins following.
+ * first X label and the lowest Y label overlap at the bottom-left corner, moves only
+ * those two numbers: X down and Y left by the same minimal pixel distance. Other
+ * labels, titles, and the bottom margin stay in place. Log powers are checked
+ * as separate base/exponent pieces so whitespace does not cause excess movement.
  * Called by SetYAxis (and so SetAxes) after the axes are styled.
  */
 void AdjustAxisLabelSpace(TAxis* x_axis, TAxis* y_axis);
 double GetYaxisLabelWidthNdc(IContainerWrapper* obj);
+// Style offset corrected for the different linear/log Y painters.
+double GetYAxisLabelOffset(TAxis* axis);
 
 /**
  * @brief Style the Y-axis with the current ROOT style offset, then optimize layout.
  *
- * Both linear and log axes use the Y label offset from gStyle. The negative
- * log-X offset would move vertical labels into the frame. Call after SetLogy()
+ * Uses the Y label offset from gStyle, scaled horizontally on wide pads, with a
+ * correction for ROOT's extra log-Y label spacing. Call after SetLogy()
  * and again after changing the pad's log setting to update the layout.
  */
 template <class GraphType>
 void SetYAxis(GraphType* graph_object) {
   TAxis* axis = graph_object->GetYaxis();
   gPad->SetTopMargin(GraphicsSize::current.top_margin);
+  // Start without a preset floor, including when restyling a previously wider layout.
+  // OptimizeYAxisLayout and AdjustAxisLabelSpace reserve the measured space below.
+  gPad->SetLeftMargin(0.0);
 
   axis->SetTitleSize(GraphicsSize::current.text_size);
   axis->SetLabelSize(GraphicsSize::current.text_size);
-  axis->SetLabelOffset(gStyle->GetLabelOffset("Y"));
+  axis->SetLabelOffset(GetYAxisLabelOffset(axis));
   axis->SetNdivisions(505);
   axis->SetDecimals(true);
   axis->CenterTitle();
 
+  // Range/log changes must reach the painter before measuring its tick labels.
+  // Otherwise restyling a graph after SetMinimum/SetMaximum can use the old width.
+  gPad->Modified();
+  gPad->Update();
   OptimizeYAxisLayout(axis);
   AdjustAxisLabelSpace(graph_object->GetXaxis(), axis);
 }
@@ -424,13 +457,15 @@ void SetZAxis(GraphType* graph_object) {
       p_axis->SetLabelSize(GraphicsSize::current.text_size);
 
       const double label_width = GetMaxLabelWidthNdc(axis_for_limits, true, false, z_min, z_max);
-      const double tick_length = p_axis->GetTickSize();
+      const double horizontal_scale = GetHorizontalMarginScale();
+      const double tick_length = p_axis->GetTickSize() * horizontal_scale;
       const double title_size = p_axis->GetTitleSize();
-      const double gap = 0.010;
+      const double gap = 0.010 * horizontal_scale;
       const double distance_from_axis = tick_length + label_width + gap;
-      double title_offset = (distance_from_axis / title_size) * 0.60 + 0.20;
-      if (title_offset < 0.3) {
-        title_offset = 0.3;
+      // Give the outward-facing title a little more clearance from the Z labels.
+      double title_offset = (distance_from_axis / title_size) * 0.60 + 0.30 * horizontal_scale;
+      if (title_offset < 0.3 * horizontal_scale) {
+        title_offset = 0.3 * horizontal_scale;
       }
 
       axis_for_attributes->SetTitleOffset(title_offset);
@@ -452,8 +487,8 @@ void SetZAxis(GraphType* graph_object) {
         }
       }
 
-      const double right_edge_buffer = 0.010;
-      double required_margin = 0.045 + distance_from_axis + title_size + right_edge_buffer;
+      const double required_margin =
+          0.045 * horizontal_scale + distance_from_axis + title_size * horizontal_scale;
 
       if (gPad->GetRightMargin() < required_margin) {
         gPad->SetRightMargin(required_margin);
@@ -467,8 +502,8 @@ void SetZAxis(GraphType* graph_object) {
       }
     }
 
-    palette->SetX1NDC(1.0 - gPad->GetRightMargin() + 0.01);
-    palette->SetX2NDC(1.0 - gPad->GetRightMargin() + 0.045);
+    palette->SetX1NDC(1.0 - gPad->GetRightMargin() + 0.01 * GetHorizontalMarginScale());
+    palette->SetX2NDC(1.0 - gPad->GetRightMargin() + 0.045 * GetHorizontalMarginScale());
     palette->SetY1NDC(gPad->GetBottomMargin());
     palette->SetY2NDC(1.0 - gPad->GetTopMargin());
   }

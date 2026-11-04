@@ -139,6 +139,36 @@ TCanvas* CreateCanvas(const std::string& name, const std::string& title, unsigne
 * **Purpose**: Creates a customized canvas divided into grid coordinates.
 
 ```cpp
+TCanvas* CreateTwoColumnCanvas(const std::string& name, const std::string& title);
+```
+* **Purpose**: Creates a 1400×500 canvas with one drawing pad for a figure spanning two
+  publication columns. It does not divide the canvas or change `GraphicsSize::current`.
+* **Layout**: `SetAxes` adapts to the active pad's aspect ratio, including canvases created
+  with `CreateCanvas(..., 1, 1, 1400, 500)`. On this wide pad, the preset right margin,
+  content-based left margin, horizontal margin increments, Y-label offsets, Y/Z-title spacing and palette widths use
+  half their standard horizontal fraction. Text sizes and vertical margins stay the same.
+  Numeric labels and exponents can still require extra space.
+* **Scope**: The scale is `min(1, reference_aspect / pad_aspect)`, available through
+  `GetHorizontalMarginScale()`. A two-pad 1400×500 grid still has ordinary 700×500 pads.
+  Uniform resizing keeps the scale; restyle with `SetAxes` after changing the aspect.
+  The left margin is recomputed from label/title space with no preset minimum, so short
+  labels do not inherit an oversized margin. Repeated styling and resizing discard the
+  previous left margin. `GraphicsSize::left_margin` remains for source compatibility but
+  is not used by `SetYAxis`/`SetAxes`. Apply manual overrides after `SetAxes`.
+
+```cpp
+roothelper::Prepare();
+auto* canvas = roothelper::CreateTwoColumnCanvas("spectrum", "Spectrum");
+graph->Draw("AL");
+roothelper::SetAxes(graph);
+roothelper::PutLegend();
+canvas->Print("spectrum.pdf");
+```
+
+For equal printed text size, place the wide figure at twice the width of a normal 700×500
+figure (for example, 172 mm versus 86 mm).
+
+```cpp
 void SetAxes(GraphType* graph_object, Option_t* draw_option = "");
 ```
 * **Purpose**: High-level routine that styles the X, Y, and Z axes on a graph/histogram and calls layout optimizations.
@@ -150,8 +180,9 @@ void SetAxes(GraphType* graph_object, Option_t* draw_option = "");
 
 `SetXAxis` uses a label offset of `-0.010` on log-X pads to reduce the label gap;
 linear X axes use the X offset from `gStyle`. `SetYAxis` uses the Y offset from
-`gStyle` for both linear and log axes (ROOT default: `0.005`). Applying the
-negative log-X offset to Y can put the labels inside the frame. Set the pad's
+`gStyle` (ROOT default: `0.005`), multiplied by the horizontal scale on wide pads.
+For log Y, `GetYAxisLabelOffset` cancels ROOT's extra width-relative gap so that
+the rendered digits remain as close to the axis as on a linear pad. Set the pad's
 log flags before styling; restyle after
 changing them. This is not a repaint callback. See
 [usage and verification commands](../../doc/command.html).
@@ -160,8 +191,9 @@ changing them. This is not a repaint callback. See
 void OptimizeYAxisLayout(TAxis* y_axis, double extra_label_shift = 0.0);
 ```
 * **Purpose**: Solves the Y-axis label width dynamically and applies a constant-gap offset formula:
-  `title_offset = (distance_from_axis / title_size) * 0.60 + 0.20`
-  This ensures the visual gap between labels and the Y-axis title remains perfectly consistent.
+  `title_offset = (distance_from_axis / title_size) * 0.60 + 0.20 * horizontal_scale`.
+  Tick/gap distances and the minimum offset are scaled horizontally; measured label
+  widths are already in active-pad NDC. This keeps title spacing consistent on wide pads.
   `extra_label_shift` (NDC) adds to the distance when the labels were moved away from the axis.
 
 ```cpp
@@ -169,12 +201,27 @@ void AdjustAxisLabelSpace(TAxis* x_axis, TAxis* y_axis);
 ```
 * **Purpose**: Called by `SetYAxis` (and so `SetAxes`). Widens the right margin when the
   last X label would be clipped at the pad edge. When the first X label and the lowest Y
-  label overlap at the bottom-left corner, moves X labels down and Y labels left by the same
-  distance; the X title, bottom margin and Y title follow. When TGaxis draws an exponent
+  label overlap at the bottom-left corner, moves only the first X number down and the
+  lowest Y number left by the same minimal pixel distance (rounded up to one pixel).
+  For log labels, the base and superscript are checked separately so their blank
+  space does not cause excess movement. All other labels, titles, and the bottom
+  margin stay in place. The correction uses
+  native ROOT label formatting and survives saving/reopening a ROOT file. It is
+  recalculated by `SetAxes` after a range or size change. Explicit custom text or
+  nonstandard label geometry is left untouched; automatic horizontal alignment from
+  older saved figures is cleared.
+  When TGaxis draws an exponent
   factor (`x10^{n}`, same decision rule as TGaxis including `SetMaxDigits` and
   `gStyle->SetExponentOffset`), widens the right margin for the X factor right of the axis
   end and sets the top margin for the Y factor above the axis (replacing the former fixed
   0.085). Label positions follow TGaxis geometry for linear and log axes (font 42).
+  Log Y adds a quarter text height of label/title clearance by shifting the frame
+  and labels right, with a compensating title offset that keeps the title in place.
+
+Color-bar titles have an additional `0.10 * horizontal_scale` title offset to give the
+Z labels similar clearance to Y labels. Their right margin reserves the palette, measured
+labels and title without the former extra 1% outer buffer. Wide pads preserve the same
+pixel spacing as ordinary pads.
 
 ### Legend placement
 

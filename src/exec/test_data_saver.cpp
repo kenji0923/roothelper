@@ -4,18 +4,22 @@
 #include <TH1F.h>
 #include <THStack.h>
 #include <TMultiGraph.h>
+#include <TROOT.h>
 #include <roothelper/data_saver.h>
 #include <roothelper/roothelper.h>
 
 #include <cassert>
 #include <iostream>
 
+#include "test_figure_output.h"
+
 namespace rh = roothelper;
 
 int main(int argc, char** argv) {
+  gROOT->SetBatch(true);
   rh::Prepare();
 
-  std::filesystem::path test_dir = "DataSaverTest";
+  std::filesystem::path test_dir = "data/data_saver";
   // Ensure test_dir is clean
   std::filesystem::remove_all(test_dir);
 
@@ -52,7 +56,7 @@ int main(int argc, char** argv) {
     hs->Draw();
 
     // Write the canvas (this should save it and its primitives recursively)
-    data_saver.WriteCanvas(c, "plots");
+    rh::test::WriteTestFigure(data_saver, c, "data_saver_recursive_objects", "plots");
 
     // Test a manually specified save location
     TCanvas* c_manual = new TCanvas("c_manual_canvas", "Manual Canvas", 800, 600);
