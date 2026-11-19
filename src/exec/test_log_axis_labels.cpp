@@ -1,9 +1,12 @@
 #include <TCanvas.h>
 #include <TGraph.h>
+#include <TH1F.h>
+#include <TLatex.h>
 #include <TROOT.h>
 #include <TStyle.h>
 #include <roothelper/roothelper.h>
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 
@@ -15,6 +18,36 @@ bool CheckOffset(const TAxis* axis, double expected, const char* description) {
   if (std::abs(axis->GetLabelOffset() - expected) < 1.e-6) return true;
   std::cerr << description << ": expected " << expected << ", got "
             << axis->GetLabelOffset() << '\n';
+  return false;
+}
+
+bool CheckLogTitleLabelWidth() {
+  TCanvas canvas("log_title_width", "Log title width", 700, 465);
+  canvas.SetLogy();
+  auto* frame = canvas.DrawFrame(0.0, 1e-4, 1.0, 1e4, ";;Rod voltage noise");
+  roothelper::SetAxes(frame);
+  auto* axis = frame->GetYaxis();
+  TLatex latex;
+  latex.SetTextFont(axis->GetLabelFont());
+  latex.SetTextSize(axis->GetLabelSize());
+  auto width = [&](const char* label) {
+    UInt_t w = 0, h = 0;
+    latex.SetTitle(label);
+    latex.GetBoundingBox(w, h);
+    return w;
+  };
+  const double decade_width = roothelper::GetMaxLabelWidthNdc(axis) * canvas.GetWw();
+  const double expected_width = std::max(width("10^{-4}"), width("10^{4}"));
+  axis->SetNoExponent();
+  const double decimal_width = roothelper::GetMaxLabelWidthNdc(axis) * canvas.GetWw();
+  const double expected_decimal_width = std::max(width("0.0001"), width("10000"));
+  if (std::abs(decade_width - expected_width) < 1.0 &&
+      std::abs(decimal_width - expected_decimal_width) < 1.0) {
+    return true;
+  }
+  std::cerr << "Log label widths in pixels (measured/expected): "
+            << decade_width << "/" << expected_width << " (powers), "
+            << decimal_width << "/" << expected_decimal_width << " (decimals)\n";
   return false;
 }
 
@@ -67,6 +100,7 @@ int main() {
     passed &= CheckOffset(other.GetYaxis(), 0.018, "Other pad Y offset");
     roothelper::test::WriteTestFigure(&canvas, case_names[case_index++]);
   }
+  passed &= CheckLogTitleLabelWidth();
   if (!passed) return 1;
   std::cout << "Log-axis offsets, linear reset, and pad isolation passed.\n";
   return 0;

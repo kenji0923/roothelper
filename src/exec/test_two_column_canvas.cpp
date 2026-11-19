@@ -212,10 +212,9 @@ int main() {
   labels->SetLogy();
   roothelper::SetAxes(graph);
   const Layout log_layout = ReadLayout(*graph);
-  // The log frame moves only about 6 px right, leaving its title at ~27 px.
-  // The lowest labels need only a small correction: a whole-power rectangle
-  // used to move them by 13 px even though most of that region is whitespace.
-  if (!(log_layout.left_px > 95 && log_layout.left_px < 100) ||
+  // The frame reserves the rendered width of the log tick labels while
+  // keeping the Y title near its original canvas position.
+  if (!(log_layout.left_px > 108 && log_layout.left_px < 114) ||
       std::abs(log_layout.left_px - log_layout.title_distance_px - 26.89) > 1) {
     std::puts("FAIL: log label/title spacing did not preserve the title position");
     passed = false;

@@ -969,6 +969,8 @@ std::vector<std::pair<double, std::string>> GetLinearAxisLabels(TAxis* axis, dou
   return labels;
 }
 
+double GetMaxLogLabelWidthPixel(TAxis* axis, bool is_y_axis);
+
 }  // namespace
 
 double GetMaxLabelWidthNdc(TAxis* axis, bool is_y_axis, bool use_pad_limits,
@@ -995,6 +997,11 @@ double GetMaxLabelWidthNdc(TAxis* axis, bool is_y_axis, bool use_pad_limits,
     return static_cast<double>(max_w) / PadWidthPixel();
   }
 
+  const bool is_log = is_y_axis ? gPad->GetLogy() != 0 : gPad->GetLogx() != 0;
+  if (use_pad_limits && is_log) {
+    return GetMaxLogLabelWidthPixel(axis, is_y_axis) / PadWidthPixel();
+  }
+
   double x_min = (val_min_override > -1e299) ? val_min_override : axis->GetXmin();
   double x_max = (val_max_override > -1e299) ? val_max_override : axis->GetXmax();
   if (!use_pad_limits) {
@@ -1005,17 +1012,9 @@ double GetMaxLabelWidthNdc(TAxis* axis, bool is_y_axis, bool use_pad_limits,
   } else if (is_y_axis) {
     x_min = gPad->GetUymin();
     x_max = gPad->GetUymax();
-    if (gPad->GetLogy() != 0) {
-      x_min = std::pow(10.0, x_min);
-      x_max = std::pow(10.0, x_max);
-    }
   } else {
     x_min = gPad->GetUxmin();
     x_max = gPad->GetUxmax();
-    if (gPad->GetLogx() != 0) {
-      x_min = std::pow(10.0, x_min);
-      x_max = std::pow(10.0, x_max);
-    }
   }
   TText t;
   t.SetTextFont(axis->GetLabelFont());
@@ -1123,6 +1122,44 @@ double LabelWidthPixel(TAxis* axis, const std::string& text) {
   UInt_t w = 0, h = 0;
   latex.GetBoundingBox(w, h);
   return w;
+}
+
+// Measure decade labels as rendered math text. Include potential intermediate
+// labels when requested, even if ROOT suppresses some to prevent overlap.
+double GetMaxLogLabelWidthPixel(TAxis* axis, bool is_y_axis) {
+  const double u_min = is_y_axis ? gPad->GetUymin() : gPad->GetUxmin();
+  const double u_max = is_y_axis ? gPad->GetUymax() : gPad->GetUxmax();
+  if (!(u_max > u_min)) return 0.0;
+
+  double width = 0.0;
+  const bool no_exponent = axis->GetNoExponent();
+  const int last_multiple = axis->GetMoreLogLabels() ? 9 : 1;
+  for (int n = static_cast<int>(std::floor(u_min));
+       n <= static_cast<int>(std::floor(u_max + 1e-9)); ++n) {
+    for (int k = 1; k <= last_multiple; ++k) {
+      const double position = n + std::log10(k);
+      if (position < u_min - 1e-9 || position > u_max + 1e-9) continue;
+
+      std::string label;
+      if (n == 0 || n == 1) {
+        label = std::to_string(n == 0 ? k : 10 * k);
+      } else if (no_exponent) {
+        const double value = k * std::pow(10.0, n);
+        if (k == 1) {
+          label = TString::Format("%.6f", value).Data();
+          label.erase(label.find_last_not_of('0') + 1);
+          if (label.back() == '.') label.pop_back();
+        } else {
+          label = TString::Format("%g", value).Data();
+        }
+      } else {
+        if (k != 1) label = std::to_string(k) + "#times";
+        label += "10^{" + std::to_string(n) + "}";
+      }
+      width = std::max(width, LabelWidthPixel(axis, label));
+    }
+  }
+  return width;
 }
 
 struct LabelBox {
