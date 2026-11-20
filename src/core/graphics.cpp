@@ -1046,19 +1046,17 @@ void OptimizeYAxisLayout(TAxis* y_axis, double extra_label_shift) {
   const double title_size = y_axis->GetTitleSize();
   const double gap = 0.010 * horizontal_scale;
   const double distance_from_axis = tick_length + label_width + gap + extra_label_shift;
-  double title_offset = (distance_from_axis / title_size) * 0.60 + 0.20 * horizontal_scale;
-  if (title_offset < 0.3 * horizontal_scale) {
-    title_offset = 0.3 * horizontal_scale;
+  // The measured log label width already includes the superscript. Bring the
+  // title closer by a fraction of its text height, independent of pad width.
+  const double log_text_height =
+      gPad->GetLogy() ? TextHeightPixel(title_size) / PadWidthPixel() : 0.0;
+  if (title_size > 0.0) {
+    const double title_offset = (0.60 * distance_from_axis) / title_size +
+                                0.20 * horizontal_scale - 0.30 * log_text_height / (1.6 * title_size);
+    y_axis->SetTitleOffset(std::max(0.3 * horizontal_scale, title_offset));
   }
-  // Superscripts on log Y need a little more breathing room beside the title.
-  // Translate the frame and labels right; compensate the title offset to keep
-  // the title at the same canvas position. Scale in pixels, not canvas width.
-  const double log_gap_px = gPad->GetLogy() ? 0.25 * TextHeightPixel(title_size) : 0.0;
-  const double log_gap = log_gap_px / PadWidthPixel();
-  if (title_size > 0.0) title_offset += log_gap / (1.6 * title_size);
-  y_axis->SetTitleOffset(title_offset);
 
-  const double left_edge_buffer = log_gap;
+  const double left_edge_buffer = 0.25 * log_text_height;
   const double required_margin =
       distance_from_axis + title_size * horizontal_scale + left_edge_buffer;
   if (gPad->GetLeftMargin() < required_margin) {

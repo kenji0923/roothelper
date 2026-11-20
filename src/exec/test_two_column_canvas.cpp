@@ -212,11 +212,11 @@ int main() {
   labels->SetLogy();
   roothelper::SetAxes(graph);
   const Layout log_layout = ReadLayout(*graph);
-  // The frame reserves the rendered width of the log tick labels while
-  // keeping the Y title near its original canvas position.
-  if (!(log_layout.left_px > 108 && log_layout.left_px < 114) ||
-      std::abs(log_layout.left_px - log_layout.title_distance_px - 26.89) > 1) {
-    std::puts("FAIL: log label/title spacing did not preserve the title position");
+  // Check the frame and the inward-shifted title separately in canvas pixels.
+  CheckNear(log_layout.left_px - log_layout.title_distance_px, 41.18,
+            "Log Y title position (px)", 1.0);
+  if (!(log_layout.left_px > 108 && log_layout.left_px < 114)) {
+    std::puts("FAIL: log frame does not reserve the measured label width");
     passed = false;
   }
   const auto* x_corner = static_cast<TAxisModLab*>(

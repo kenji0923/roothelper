@@ -11,7 +11,7 @@
     1400,
     500
   ],
-  "verification": "The regression image was updated for rendered log-label widths. The Y title position and corner correction are still tested. The original acceptance applies to the image identified above.",
+  "verification": "The current reference brings the log Y title closer to the measured labels. The frame position and corner correction are retained. The original acceptance is identified by reference_sha256_at_acceptance.",
   "reference_sha256_at_acceptance": "ec3bfb4cfa80616b7482f4695cf6684d6a37adf5b109fd9fcf5ed28a68faf724",
   "layout_at_acceptance": {
     "log_y_frame_and_labels_shift_right_pixels": 6.49375,
@@ -20,5 +20,5 @@
     "corner_y_label_left_pixels": 4,
     "corner_collision_rule": "separate base and superscript boxes; minimum equal displacement"
   },
-  "reference_sha256": "d4859cf49cf65889fbacbccd5499eb9692074ea6868171d33224588e959abe01"
+  "reference_sha256": "e62080fd04e692a28e225a865c337af43f7c5b6c3aa10c1588c5afd215b6b639"
 }
