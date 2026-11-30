@@ -75,17 +75,49 @@ TGraph* DrawGraph() {
   return graph;
 }
 
-// Read the ink of the labels and title from a real batch render. Give them
-// dedicated colours so the frame, tick marks and primary axes do not count.
-void CheckSecondaryScale(int width, bool log_secondary) {
+// Use separate ink colours to measure each title and the widest tick label on
+// a rendered frame. The same measurement runs from each outer edge inward.
+struct AxisInk {
+  int first_label, last_label, first_title, last_title;
+};
+
+AxisInk MeasureInk(TImage* image, int frame, bool right) {
+  const int width = image->GetWidth();
+  const UInt_t* pixels = image->GetArgbArray();
+  AxisInk ink{width, -1, width, -1};
+  for (int y = 0; y < static_cast<int>(image->GetHeight()); ++y) {
+    for (int x = right ? frame : 0; x < (right ? width : frame); ++x) {
+      const UInt_t color = pixels[y * width + x];
+      const int red = (color >> 16) & 255, green = (color >> 8) & 255, blue = color & 255;
+      const int from_edge = right ? width - 1 - x : x;
+      if (green < 90 && red > 150 && blue < 90) {
+        ink.first_label = std::min(ink.first_label, from_edge);
+        ink.last_label = std::max(ink.last_label, from_edge);
+      }
+      if (green < 90 && red < 90 && blue > 150) {
+        ink.first_title = std::min(ink.first_title, from_edge);
+        ink.last_title = std::max(ink.last_title, from_edge);
+      }
+    }
+  }
+  return ink;
+}
+
+void CheckSecondaryScale(int width, bool log_primary, bool log_secondary) {
   std::unique_ptr<TCanvas> canvas(roothelper::CreateCanvas(
       "right_scale", "Secondary Y scale", 1, 1, width, 500));
-  canvas->SetLogy(!log_secondary);
-  auto* frame = canvas->DrawFrame(1.0, 0.01, 10.0, 1.0);
+  canvas->SetLogy(log_primary);
+  const double minimum = log_primary ? 3.63e-12 : -1.5;
+  const double maximum = log_primary ? .275 : 1.5;
+  auto* frame = canvas->DrawFrame(.68, minimum, 1.96, maximum);
+  auto* primary = frame->GetYaxis();
+  primary->SetTitle("Transverse dipole strength (D^{2})");
+  primary->SetTitleColor(kBlue);
+  primary->SetLabelColor(kRed);
   roothelper::SetAxes(frame);
-  auto* axis = roothelper::DrawRightYAxis(log_secondary ? 0.001 : 0.0,
-                                          log_secondary ? 1000.0 : 2.5,
-                                          "Laser power (mW)", log_secondary);
+  auto* axis = roothelper::DrawRightYAxis(log_secondary ? 6.92e-5 : 0.0,
+                                          log_secondary ? 1.445 : 2.5,
+                                          "Pre-gate power per tooth (mW)", log_secondary);
   if (!axis) {
     std::puts("FAIL: missing secondary axis");
     passed = false;
@@ -96,8 +128,8 @@ void CheckSecondaryScale(int width, bool log_secondary) {
   const double right = canvas->GetRightMargin();
   roothelper::SetAxes(frame);
   CheckNear(canvas->GetRightMargin(), right, "Restyled secondary margin");
-  CheckNear(axis->GetY1(), 0.01, "Secondary lower endpoint on primary axis");
-  CheckNear(axis->GetY2(), 1.0, "Secondary upper endpoint on primary axis");
+  CheckNear(axis->GetY1(), minimum, "Secondary lower endpoint on primary axis", 1.e-12);
+  CheckNear(axis->GetY2(), maximum, "Secondary upper endpoint on primary axis");
   if (axis != roothelper::DrawRightYAxis(axis->GetWmin(), axis->GetWmax(),
                                         axis->GetTitle(), log_secondary) ||
       roothelper::DrawRightYAxis(0.0, 1.0, "", true) != nullptr ||
@@ -105,33 +137,31 @@ void CheckSecondaryScale(int width, bool log_secondary) {
     std::puts("FAIL: secondary axis reuse or log range validation");
     passed = false;
   }
+  const auto corner = roothelper::LegendPosition::TopRight;
+  const auto box = roothelper::GetMaxLegendBox(corner, 0.0);
+  const auto without_axis = roothelper::GetMaxLegendBox(corner, 0.0, axis);
+  CheckNear(box.x1, without_axis.x1, "Right scale must leave frame available to annotations", 1.e-7);
+  CheckNear(box.y1, without_axis.y1, "Right scale must leave full label height", 1.e-7);
+
   std::unique_ptr<TImage> image(TImage::Create());
   image->FromPad(canvas.get());
-  const UInt_t* pixels = image->GetArgbArray();
-  const int image_w = image->GetWidth();
-  const int image_h = image->GetHeight();
-  const int frame_x = canvas->XtoAbsPixel(canvas->GetUxmax());
-  int labels_first = image_w, labels_last = -1, title_first = image_w, title_last = -1;
-  for (int y = 0; y < image_h; ++y) {
-    for (int x = frame_x; x < image_w; ++x) {
-      const UInt_t color = pixels[y * image_w + x];
-      const int red = (color >> 16) & 255, green = (color >> 8) & 255, blue = color & 255;
-      if (green < 90 && red > 150 && blue < 90) {
-        labels_first = std::min(labels_first, x);
-        labels_last = std::max(labels_last, x);
-      }
-      if (green < 90 && red < 90 && blue > 150) {
-        title_first = std::min(title_first, x);
-        title_last = std::max(title_last, x);
-      }
-    }
-  }
-  const int label_gap = labels_first - frame_x;
-  const int title_gap = title_first - labels_last;
-  if (labels_last < 0 || title_last < 0 || title_last >= image_w - 1 ||
-      label_gap < 2 || label_gap > 11 || title_gap < 2 || title_gap > 12) {
-    std::printf("FAIL: secondary axis ink at %d px, log=%d, label/title gaps %d/%d px\n",
-                width, log_secondary, label_gap, title_gap);
+  const int frame_left = canvas->XtoAbsPixel(canvas->GetUxmin());
+  const int frame_right = canvas->XtoAbsPixel(canvas->GetUxmax());
+  const auto left_ink = MeasureInk(image.get(), frame_left, false);
+  const auto right_ink = MeasureInk(image.get(), frame_right, true);
+  const int tick_gap = width - 1 - right_ink.last_label - frame_right;
+  const int left_gap = left_ink.first_label - left_ink.last_title;
+  const int right_gap = right_ink.first_label - right_ink.last_title;
+  // Allow for rasterized glyph bearings and pixel rounding at either side.
+  if (left_ink.last_label < 0 || right_ink.last_label < 0 ||
+      left_ink.last_title < 0 || right_ink.last_title < 0 ||
+      tick_gap < 2 || tick_gap > 11 || left_gap <= 0 || right_gap <= 0 ||
+      right_ink.first_title <= 0 || std::abs(right_gap - left_gap) > 3 ||
+      std::abs(right_ink.first_title - left_ink.first_title) > 3) {
+    std::printf("FAIL: %d px, log=(%d,%d), right tick gap %d, label/title gaps %d/%d, "
+                "outer gaps %d/%d px\n",
+                width, log_primary, log_secondary, tick_gap, left_gap, right_gap,
+                left_ink.first_title, right_ink.first_title);
     passed = false;
   }
 }
@@ -313,8 +343,10 @@ int main() {
   }
   delete labels;
   for (int width : {700, 1400}) {
-    CheckSecondaryScale(width, false);
-    CheckSecondaryScale(width, true);
+    for (const bool log_primary : {false, true}) {
+      CheckSecondaryScale(width, log_primary, false);
+      CheckSecondaryScale(width, log_primary, true);
+    }
   }
   if (!passed) return 1;
   std::puts(

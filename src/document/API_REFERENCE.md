@@ -182,8 +182,10 @@ power->SetLineColor(kBlue);
 
 The fourth argument selects logarithmic labels on the secondary scale, independently
 of the primary pad's log settings. The wrapper places inward ticks at the right edge
-of the frame. It measures the tick labels and rotated title to reserve the right
-margin. A subsequent `SetAxes(frame)` refreshes the axis after a range change or
+of the frame. With a titled primary Y axis, it measures both sets of tick labels and
+the thickness of both rotated titles, matching the left-side label-to-title gap
+and the space between the title and the outer pad edge. An untitled primary
+axis uses the compact default spacing. A subsequent `SetAxes(frame)` refreshes the axis after a range change or
 canvas resize. Repeating `DrawRightYAxis` updates the same pad-owned `TGaxis`.
 Ranges must be finite and increasing, with a positive minimum for logarithmic
 labels. Invalid ranges return `nullptr`.

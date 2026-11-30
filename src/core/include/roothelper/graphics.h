@@ -510,8 +510,9 @@ void SetZAxis(GraphType* graph_object) {
 }
 
 /**
- * Style and anchor a secondary numeric Y axis on the current frame. A null
- * argument refreshes the axis created by DrawRightYAxis, if present.
+ * Style and anchor a secondary numeric Y axis on the current frame. Its title
+ * spacing follows the opposite title and tick labels. A null argument refreshes
+ * the axis created by DrawRightYAxis, if present.
  */
 void SetRightYAxis(TGaxis* axis = nullptr);
 
