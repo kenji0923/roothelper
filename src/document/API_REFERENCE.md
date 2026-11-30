@@ -168,6 +168,31 @@ canvas->Print("spectrum.pdf");
 For equal printed text size, place the wide figure at twice the width of a normal 700×500
 figure (for example, 172 mm versus 86 mm).
 
+A second Y scale can show another quantity against the same horizontal coordinates.
+Draw the primary frame first, then supply the secondary range in its own units.
+Map the plotted secondary data onto the primary frame separately.
+
+```cpp
+roothelper::SetAxes(frame);
+auto* power = roothelper::DrawRightYAxis(0.0, 2.5, "Laser power (mW)");
+power->SetLabelColor(kBlue);
+power->SetTitleColor(kBlue);
+power->SetLineColor(kBlue);
+```
+
+The fourth argument selects logarithmic labels on the secondary scale, independently
+of the primary pad's log settings. The wrapper places inward ticks at the right edge
+of the frame. It measures the tick labels and rotated title to reserve the right
+margin. A subsequent `SetAxes(frame)` refreshes the axis after a range change or
+canvas resize. Repeating `DrawRightYAxis` updates the same pad-owned `TGaxis`.
+Ranges must be finite and increasing, with a positive minimum for logarithmic
+labels. Invalid ranges return `nullptr`.
+
+For stacked panels, format each panel first, then assign both the larger of the
+two left margins and the larger of the two right margins. This aligns their
+frames while retaining room for the secondary scale.
+
+
 ```cpp
 void SetAxes(GraphType* graph_object, Option_t* draw_option = "");
 ```

@@ -969,7 +969,7 @@ std::vector<std::pair<double, std::string>> GetLinearAxisLabels(TAxis* axis, dou
   return labels;
 }
 
-double GetMaxLogLabelWidthPixel(TAxis* axis, bool is_y_axis);
+double GetMaxLogLabelWidthPixel(TAxis* axis, double log_min, double log_max);
 
 }  // namespace
 
@@ -999,7 +999,9 @@ double GetMaxLabelWidthNdc(TAxis* axis, bool is_y_axis, bool use_pad_limits,
 
   const bool is_log = is_y_axis ? gPad->GetLogy() != 0 : gPad->GetLogx() != 0;
   if (use_pad_limits && is_log) {
-    return GetMaxLogLabelWidthPixel(axis, is_y_axis) / PadWidthPixel();
+    return GetMaxLogLabelWidthPixel(axis, is_y_axis ? gPad->GetUymin() : gPad->GetUxmin(),
+                                   is_y_axis ? gPad->GetUymax() : gPad->GetUxmax()) /
+           PadWidthPixel();
   }
 
   double x_min = (val_min_override > -1e299) ? val_min_override : axis->GetXmin();
@@ -1121,9 +1123,7 @@ double LabelWidthPixel(TAxis* axis, const std::string& text) {
 
 // Measure decade labels as rendered math text. Include potential intermediate
 // labels when requested, even if ROOT suppresses some to prevent overlap.
-double GetMaxLogLabelWidthPixel(TAxis* axis, bool is_y_axis) {
-  const double u_min = is_y_axis ? gPad->GetUymin() : gPad->GetUxmin();
-  const double u_max = is_y_axis ? gPad->GetUymax() : gPad->GetUxmax();
+double GetMaxLogLabelWidthPixel(TAxis* axis, double u_min, double u_max) {
   if (!(u_max > u_min)) return 0.0;
 
   double width = 0.0;
@@ -1214,12 +1214,8 @@ double RequiredCornerShift(const std::vector<LabelBox>& x_parts,
 // Exponent n of the "x10^{n}" factor that TGaxis draws for a linear axis, or 0 if none.
 // Follows TGaxis::PaintAxis: the factor is used when the label step is below
 // 10^-maxdigits, or when the labels need more than maxdigits digits.
-int GetAxisExponent(TAxis* axis, bool is_y_axis) {
-  const bool is_log = is_y_axis ? gPad->GetLogy() != 0 : gPad->GetLogx() != 0;
-  if (is_log || axis->GetNoExponent() || axis->GetLabels() != nullptr) return 0;
-
-  const double u_min = is_y_axis ? gPad->GetUymin() : gPad->GetUxmin();
-  const double u_max = is_y_axis ? gPad->GetUymax() : gPad->GetUxmax();
+int GetAxisExponent(TAxis* axis, double u_min, double u_max) {
+  if (axis->GetNoExponent() || axis->GetLabels() != nullptr) return 0;
   if (!(u_max > u_min)) return 0;
   const double tolerance = 1e-6 * (u_max - u_min);
   std::vector<double> values;
@@ -1266,6 +1262,12 @@ int GetAxisExponent(TAxis* axis, bool is_y_axis) {
     }
   }
   return nexe;
+}
+
+int GetAxisExponent(TAxis* axis, bool is_y_axis) {
+  if (is_y_axis ? gPad->GetLogy() : gPad->GetLogx()) return 0;
+  return GetAxisExponent(axis, is_y_axis ? gPad->GetUymin() : gPad->GetUxmin(),
+                         is_y_axis ? gPad->GetUymax() : gPad->GetUxmax());
 }
 
 // Size in pixels of the exponent factor of an axis.
@@ -1452,6 +1454,116 @@ double GetYAxisLabelOffset(TAxis* axis) {
   // height is based on the shorter pad dimension. Match the linear-axis gap.
   return offset + kYLabelRightGapLinear * TextHeightPixel(axis->GetLabelSize()) / PadWidthPixel() -
          kYLabelRightGapLog * axis->GetLabelSize() - kYLabelRightGapLogPixel / PadWidthPixel();
+}
+
+namespace {
+
+constexpr char kRightYAxisName[] = "roothelper_right_y_axis";
+
+bool ValidRightYAxisRange(double minimum, double maximum, bool logarithmic) {
+  // This library is built with fast math. ROOT also checks the exponent bits.
+  return TMath::Finite(minimum) && TMath::Finite(maximum) && maximum > minimum &&
+         (!logarithmic || minimum > 0.0);
+}
+
+TGaxis* FindRightYAxis() {
+  return dynamic_cast<TGaxis*>(gPad->GetListOfPrimitives()->FindObject(kRightYAxisName));
+}
+
+}  // namespace
+
+void SetRightYAxis(TGaxis* axis) {
+  if (!gPad) return;
+  if (!axis) axis = FindRightYAxis();
+  if (!axis) return;
+  const double minimum = axis->GetWmin();
+  const double maximum = axis->GetWmax();
+  const bool log = TString(axis->GetOption()).Contains("G", TString::kIgnoreCase);
+  if (!ValidRightYAxisRange(minimum, maximum, log)) return;
+
+  gPad->Update();
+  const double right = gPad->PadtoX(gPad->GetUxmax());
+  axis->SetX1(right);
+  axis->SetX2(right);
+  axis->SetY1(gPad->PadtoY(gPad->GetUymin()));
+  axis->SetY2(gPad->PadtoY(gPad->GetUymax()));
+  axis->SetOption(log ? "+LSG" : "+LS");  // Inward ticks, left-aligned labels outside.
+  axis->SetLabelFont(gStyle->GetLabelFont("Y"));
+  axis->SetTitleFont(gStyle->GetTitleFont("Y"));
+  axis->SetLabelSize(GraphicsSize::current.text_size);
+  axis->SetTitleSize(GraphicsSize::current.text_size);
+  axis->SetTickSize(0.025 * GetHorizontalMarginScale());
+  axis->SetDecimals(true);
+  axis->CenterTitle();
+
+  const double width = PadWidthPixel();
+  const double text = TextHeightPixel(axis->GetLabelSize());
+  const double gap = 0.18 * text;
+  // The log painter adds (0.25 + 0.25 - 0.33) label sizes in horizontal NDC
+  // to vertical +L labels. Remove this displacement before setting the gap.
+  axis->SetLabelOffset(gap / width - (log ? 0.17 * axis->GetLabelSize() : 0.0));
+
+  TAxis labels;
+  labels.SetLabelFont(axis->GetLabelFont());
+  labels.SetLabelSize(axis->GetLabelSize());
+  labels.SetNoExponent(axis->TestBit(TAxis::kNoExponent));
+  labels.SetMoreLogLabels(axis->TestBit(TAxis::kMoreLogLabels));
+  labels.SetNdivisions(axis->GetNdiv());
+  double label_width = 0.0;
+  if (log) {
+    label_width = GetMaxLogLabelWidthPixel(&labels, std::log10(minimum), std::log10(maximum));
+  } else {
+    for (const auto& label : GetLinearAxisLabels(&labels, minimum, maximum)) {
+      if (label.first < minimum || label.first > maximum) continue;
+      TString number(label.second);
+      number.ReplaceAll("-", "#minus");
+      label_width = std::max(label_width, LabelWidthPixel(&labels, number.Data()));
+    }
+  }
+  double outer = gap + label_width;
+  if (axis->GetTitle()[0] != '\0') {
+    TLatex title;
+    title.SetTextFont(axis->GetTextFont());
+    title.SetTextSize(axis->GetTitleSize());
+    title.SetTitle(axis->GetTitle());
+    UInt_t title_length = 0, title_thickness = 0;
+    title.GetBoundingBox(title_length, title_thickness);
+    // CenterTitle places the middle of the rotated title at this distance.
+    const double title_center = outer + gap + 0.5 * title_thickness;
+    axis->SetTitleOffset(title_center / (1.6 * axis->GetTitleSize() * width));
+    outer = title_center + 0.5 * title_thickness;
+  }
+  const int exponent = log ? 0 : GetAxisExponent(&labels, minimum, maximum);
+  if (exponent != 0) {
+    double w = 0.0, h = 0.0;
+    ExponentSizePixel(&labels, exponent, w, h);
+    outer = std::max(outer, w + gap);
+    const double top = (h + gap) / PadHeightPixel() + kExponentGap * axis->GetLabelSize();
+    if (top > gPad->GetTopMargin()) gPad->SetTopMargin(top);
+  }
+  const double margin = (outer + gap) / width;
+  if (margin > gPad->GetRightMargin()) gPad->SetRightMargin(margin);
+  gPad->Modified();
+}
+
+TGaxis* DrawRightYAxis(double minimum, double maximum, const std::string& title, bool logarithmic) {
+  if (!gPad || !ValidRightYAxisRange(minimum, maximum, logarithmic)) return nullptr;
+  TGaxis* axis = FindRightYAxis();
+  const bool create = axis == nullptr;
+  if (create) {
+    axis = new TGaxis();
+    axis->SetName(kRightYAxisName);
+    axis->SetBit(TObject::kCanDelete);
+  }
+  axis->SetOption(logarithmic ? "+LSG" : "+LS");
+  axis->SetWmin(minimum);
+  axis->SetWmax(maximum);
+  axis->SetNdivisions(505);
+  axis->SetTitle(title.c_str());
+  SetRightYAxis(axis);
+  if (create) axis->Draw();
+  gPad->Update();
+  return axis;
 }
 
 void AdjustAxisLabelSpace(TAxis* x_axis, TAxis* y_axis) {

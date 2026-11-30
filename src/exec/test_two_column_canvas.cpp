@@ -4,13 +4,17 @@
 #include <TCanvas.h>
 #include <TGraph.h>
 #include <TH2D.h>
+#include <TImage.h>
 #include <TLegend.h>
 #include <TPaletteAxis.h>
 #include <TROOT.h>
 #include <roothelper/graphics.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
+#include <memory>
 #include <string>
 
 #include "test_figure_output.h"
@@ -69,6 +73,67 @@ TGraph* DrawGraph() {
   graph->SetMaximum(1.5);
   roothelper::SetAxes(graph);
   return graph;
+}
+
+// Read the ink of the labels and title from a real batch render. Give them
+// dedicated colours so the frame, tick marks and primary axes do not count.
+void CheckSecondaryScale(int width, bool log_secondary) {
+  std::unique_ptr<TCanvas> canvas(roothelper::CreateCanvas(
+      "right_scale", "Secondary Y scale", 1, 1, width, 500));
+  canvas->SetLogy(!log_secondary);
+  auto* frame = canvas->DrawFrame(1.0, 0.01, 10.0, 1.0);
+  roothelper::SetAxes(frame);
+  auto* axis = roothelper::DrawRightYAxis(log_secondary ? 0.001 : 0.0,
+                                          log_secondary ? 1000.0 : 2.5,
+                                          "Laser power (mW)", log_secondary);
+  if (!axis) {
+    std::puts("FAIL: missing secondary axis");
+    passed = false;
+    return;
+  }
+  axis->SetTitleColor(kBlue);
+  axis->SetLabelColor(kRed);
+  const double right = canvas->GetRightMargin();
+  roothelper::SetAxes(frame);
+  CheckNear(canvas->GetRightMargin(), right, "Restyled secondary margin");
+  CheckNear(axis->GetY1(), 0.01, "Secondary lower endpoint on primary axis");
+  CheckNear(axis->GetY2(), 1.0, "Secondary upper endpoint on primary axis");
+  if (axis != roothelper::DrawRightYAxis(axis->GetWmin(), axis->GetWmax(),
+                                        axis->GetTitle(), log_secondary) ||
+      roothelper::DrawRightYAxis(0.0, 1.0, "", true) != nullptr ||
+      roothelper::DrawRightYAxis(0.0, std::numeric_limits<double>::infinity(), "") != nullptr) {
+    std::puts("FAIL: secondary axis reuse or log range validation");
+    passed = false;
+  }
+  std::unique_ptr<TImage> image(TImage::Create());
+  image->FromPad(canvas.get());
+  const UInt_t* pixels = image->GetArgbArray();
+  const int image_w = image->GetWidth();
+  const int image_h = image->GetHeight();
+  const int frame_x = canvas->XtoAbsPixel(canvas->GetUxmax());
+  int labels_first = image_w, labels_last = -1, title_first = image_w, title_last = -1;
+  for (int y = 0; y < image_h; ++y) {
+    for (int x = frame_x; x < image_w; ++x) {
+      const UInt_t color = pixels[y * image_w + x];
+      const int red = (color >> 16) & 255, green = (color >> 8) & 255, blue = color & 255;
+      if (green < 90 && red > 150 && blue < 90) {
+        labels_first = std::min(labels_first, x);
+        labels_last = std::max(labels_last, x);
+      }
+      if (green < 90 && red < 90 && blue > 150) {
+        title_first = std::min(title_first, x);
+        title_last = std::max(title_last, x);
+      }
+    }
+  }
+  const int label_gap = labels_first - frame_x;
+  const int title_gap = title_first - labels_last;
+  if (labels_last < 0 || title_last < 0 || title_last >= image_w - 1 ||
+      label_gap < 2 || label_gap > 11 || title_gap < 2 || title_gap > 12) {
+    std::printf("FAIL: secondary axis ink at %d px, log=%d, label/title gaps %d/%d px\n",
+                width, log_secondary, label_gap, title_gap);
+    passed = false;
+  }
 }
 
 TPaletteAxis* DrawPalette(const std::string& name) {
@@ -247,6 +312,10 @@ int main() {
     passed = false;
   }
   delete labels;
+  for (int width : {700, 1400}) {
+    CheckSecondaryScale(width, false);
+    CheckSecondaryScale(width, true);
+  }
   if (!passed) return 1;
   std::puts(
       "Two-column size, pad isolation, spacing, resize and palette checks "

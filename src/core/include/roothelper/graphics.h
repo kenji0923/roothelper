@@ -509,12 +509,27 @@ void SetZAxis(GraphType* graph_object) {
   }
 }
 
+/**
+ * Style and anchor a secondary numeric Y axis on the current frame. A null
+ * argument refreshes the axis created by DrawRightYAxis, if present.
+ */
+void SetRightYAxis(TGaxis* axis = nullptr);
+
+/**
+ * Draw or update the current pad's secondary Y axis. The returned TGaxis is
+ * owned by the pad. minimum and maximum are in secondary-axis units even on
+ * a logarithmic primary pad. An invalid range returns nullptr.
+ */
+TGaxis* DrawRightYAxis(double minimum, double maximum, const std::string& title,
+                       bool logarithmic = false);
+
 template <class GraphType>
 void SetAxes(GraphType* graph_object, Option_t* draw_option = "") {
   gPad->Update();
   SetXAxis(graph_object, draw_option);
   SetYAxis(graph_object);
   SetZAxis(graph_object);
+  SetRightYAxis();
   gPad->Modified();
   gPad->Update();
 }
