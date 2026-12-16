@@ -1,4 +1,4 @@
 var searchData=
 [
-  ['bat_20tt_20windows_20wsl_20file_20association_0',['&lt;tt&gt;open_root_browser.bat&lt;/tt&gt; (Windows-WSL File Association)',['../index.html#autotoc_md23',1,'']]]
+  ['bat_20windows_20wsl_20file_20association_0',['&lt;span class=&quot;tt&quot;&gt;open_root_browser.bat&lt;/span&gt; (Windows-WSL File Association)',['../index.html#autotoc_md23',1,'']]]
 ];

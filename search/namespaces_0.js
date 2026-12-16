@@ -1,4 +1,4 @@
 var searchData=
 [
-  ['roothelper_0',['roothelper',['../namespaceroothelper.html',1,'']]]
+  ['compare_5fgraphics_0',['compare_graphics',['../namespacecompare__graphics.html',1,'']]]
 ];
