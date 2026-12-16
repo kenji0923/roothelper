@@ -2,7 +2,7 @@
   "schema": 1,
   "dpi": 96,
   "environment": {
-    "root": "6.36.06",
+    "root": "6.40.06",
     "pillow": "11.0.0",
     "poppler": "pdftoppm version 24.02.0"
   },

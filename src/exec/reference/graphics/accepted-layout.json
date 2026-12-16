@@ -11,7 +11,7 @@
     1400,
     500
   ],
-  "verification": "The current reference uses a smaller log Y frame margin and balances the outer and label-side title spacing. The original acceptance is identified by reference_sha256_at_acceptance.",
+  "verification": "The approved log Y layout is preserved with ROOT 6.40.06. The original acceptance is identified by reference_sha256_at_acceptance.",
   "reference_sha256_at_acceptance": "ec3bfb4cfa80616b7482f4695cf6684d6a37adf5b109fd9fcf5ed28a68faf724",
   "layout_at_acceptance": {
     "log_y_frame_and_labels_shift_right_pixels": 6.49375,
@@ -20,5 +20,5 @@
     "corner_y_label_left_pixels": 4,
     "corner_collision_rule": "separate base and superscript boxes; minimum equal displacement"
   },
-  "reference_sha256": "c18d38a9b4626f6579619d47be2cd5e05164eead407acbfe1808fd077007d608"
+  "reference_sha256": "e135097986198507392cce4d53f5e44fce0e7e0240850544f60129d9e85289d8"
 }
