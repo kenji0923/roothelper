@@ -69,3 +69,8 @@ add_custom_target(check-graphics
     USES_TERMINAL
     VERBATIM
 )
+
+add_test(NAME TestProcessPDF
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_process_pdf.py"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../script/ProcessPDF")
+set_tests_properties(TestProcessPDF PROPERTIES LABELS conversion TIMEOUT 60)

@@ -8,6 +8,8 @@
 #   DIR/rawpdf/FILE    the original file (moved here)
 #   DIR/FILE           page = visible area (crop box), no page rotation, all fonts embedded
 #   DIR/olpdf/FILE     same, with text converted to outlines (no fonts)
+#   DIR/png/FILE.png  300 dpi raster of normalized PDF; replaces DataSaver PNG
+#                     multi-page files use FILE-N.png
 #   DIR/svg/FILE.svg   SVG of the outlined PDF; FILE-N.svg per page for multi-page files
 #
 # ROOT does not embed fonts. Ghostscript embeds its metric-compatible substitutes
@@ -64,7 +66,19 @@ ProcessFile() {
     sed -i '0,/<svg /s/\(<svg [^>]*width="[0-9.]*\)"\([^>]*height="[0-9.]*\)"/\1pt"\2pt"/' \
       "${svg_path}" || return
   done
-  echo "Conversion done"
+  # Render the normalized PDF, not the canvas-size PNG made by DataSaver.
+  # pdftocairo replaces existing files. Keep the same png/ basename for one page.
+  local png_dir="${target_dir}/png"
+  local png_stem="${png_dir}/${file_basename%.*}"
+  mkdir -p "${png_dir}" || return
+  if [ "${n_pages}" -eq 1 ]; then
+    pdftocairo -png -r 300 -singlefile "${new_path}" "${png_stem}" || return
+    rm -f "${png_stem}"-[0-9]*.png
+  else
+    pdftocairo -png -r 300 "${new_path}" "${png_stem}" || return
+    rm -f "${png_stem}.png"
+  fi
+  echo "Conversion done (PNG: 300 dpi)"
 }
 
 if [ $# -eq 0 ]; then
